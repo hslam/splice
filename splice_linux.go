@@ -127,5 +127,6 @@ func fd(c syscall.Conn) (int, error) {
 }
 
 func splice(rfd int, roff *int64, wfd int, woff *int64, len int, flags int) (n int64, err error) {
-	return syscall.Splice(rfd, roff, wfd, woff, len, flags)
+	written, err := syscall.Splice(rfd, roff, wfd, woff, len, flags)
+	return int64(written), err
 }
