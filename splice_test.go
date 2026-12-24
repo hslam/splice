@@ -4,6 +4,8 @@
 package splice
 
 import (
+	"bytes"
+	"io"
 	"io/ioutil"
 	"net"
 	"sync"
@@ -138,6 +140,75 @@ func TestSpliceBuffer(t *testing.T) {
 	conn.Write([]byte(contents))
 	conn.Close()
 	wg.Wait()
+}
+
+type testConn struct {
+	net.Conn
+	read  func([]byte) (int, error)
+	write func([]byte) (int, error)
+}
+
+func (c testConn) Read(p []byte) (int, error) {
+	return c.read(p)
+}
+
+func (c testConn) Write(p []byte) (int, error) {
+	return c.write(p)
+}
+
+func TestSpliceBufferLimit(t *testing.T) {
+	for _, limit := range []int64{0, 2} {
+		const data = "abcdef"
+		src := bytes.NewBufferString(data)
+		var dst bytes.Buffer
+		n, err := Splice(testConn{write: dst.Write}, testConn{read: src.Read}, limit)
+		if err != nil || n != limit || dst.String() != data[:limit] || src.String() != data[limit:] {
+			t.Errorf("limit %d: got (%d, %v), sent %q, remaining %q", limit, n, err, dst.String(), src.String())
+		}
+	}
+}
+
+func TestSpliceBufferLargeRead(t *testing.T) {
+	const size = maxSpliceSize + 1
+	src := bytes.NewReader(make([]byte, size))
+	n, err := Splice(testConn{write: ioutil.Discard.Write}, testConn{read: src.Read}, size)
+	if n != size || err != nil {
+		t.Errorf("got (%d, %v), want (%d, nil)", n, err, size)
+	}
+}
+
+func TestSpliceBufferReadError(t *testing.T) {
+	for _, readErr := range []error{io.EOF, io.ErrUnexpectedEOF} {
+		src := testConn{read: func(p []byte) (int, error) {
+			return copy(p, "abc"), readErr
+		}}
+		var dst bytes.Buffer
+		n, err := Splice(testConn{write: dst.Write}, src, 3)
+		if n != 3 || err != readErr || dst.String() != "abc" {
+			t.Errorf("read error %v: got (%d, %v), sent %q", readErr, n, err, dst.String())
+		}
+	}
+}
+
+func TestSpliceBufferWriteError(t *testing.T) {
+	for _, tt := range []struct {
+		written  int
+		writeErr error
+		wantErr  error
+	}{
+		{0, io.ErrClosedPipe, io.ErrClosedPipe},
+		{1, io.ErrClosedPipe, io.ErrClosedPipe},
+		{0, nil, io.ErrShortWrite},
+	} {
+		src := bytes.NewBufferString("abc")
+		dst := testConn{write: func(p []byte) (int, error) {
+			return tt.written, tt.writeErr
+		}}
+		n, err := Splice(dst, testConn{read: src.Read}, 3)
+		if n != int64(tt.written) || err != tt.wantErr {
+			t.Errorf("got (%d, %v), want (%d, %v)", n, err, tt.written, tt.wantErr)
+		}
+	}
 }
 
 func TestBucket(t *testing.T) {

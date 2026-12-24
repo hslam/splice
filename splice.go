@@ -190,6 +190,9 @@ func (b *bucket) Release() {
 }
 
 func spliceBuffer(dst, src net.Conn, len int64) (n int64, err error) {
+	if len <= 0 {
+		return 0, nil
+	}
 	bufferSize := maxSpliceSize
 	if bufferSize < int(len) {
 		bufferSize = int(len)
@@ -198,12 +201,11 @@ func spliceBuffer(dst, src net.Conn, len int64) (n int64, err error) {
 	pool := assignPool(bufferSize)
 	buf = pool.Get().([]byte)
 	defer pool.Put(buf)
-	var remain int
-	remain, err = src.Read(buf)
-	if err != nil {
-		return 0, err
+	if len < int64(bufferSize) {
+		buf = buf[:len]
 	}
-	if remain == 0 {
+	remain, readErr := src.Read(buf)
+	if remain == 0 && readErr == nil {
 		return 0, EOF
 	}
 	var out int
@@ -214,11 +216,12 @@ func spliceBuffer(dst, src net.Conn, len int64) (n int64, err error) {
 			remain -= out
 			n += int64(out)
 			pos += out
-			continue
+		} else if err == nil {
+			return n, io.ErrShortWrite
 		}
-		if err != syscall.EAGAIN {
-			return n, EOF
+		if err != nil && err != syscall.EAGAIN {
+			return n, err
 		}
 	}
-	return n, nil
+	return n, readErr
 }

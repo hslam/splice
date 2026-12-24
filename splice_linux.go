@@ -7,6 +7,7 @@ package splice
 
 import (
 	"errors"
+	"io"
 	"net"
 	"syscall"
 )
@@ -50,6 +51,9 @@ func (ctx *context) Close() {
 // of data from the file descriptor rfd to the file descriptor wfd,
 // where one of the descriptors must refer to a pipe.
 func Splice(dst, src net.Conn, len int64) (n int64, err error) {
+	if len <= 0 {
+		return 0, nil
+	}
 	var srcFd, dstFd int
 	dstFd, err = netFd(dst)
 	if err != nil {
@@ -91,8 +95,11 @@ func Splice(dst, src net.Conn, len int64) (n int64, err error) {
 			n += out
 			continue
 		}
+		if err == nil {
+			return n, io.ErrShortWrite
+		}
 		if err != syscall.EAGAIN {
-			return n, EOF
+			return n, err
 		}
 	}
 	ctx.alive = true
