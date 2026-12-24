@@ -49,7 +49,9 @@ func contexts(bucketsLen int) int {
 	return maxContexts / bucketsLen
 }
 
-// MaxIdleContextsPerBucket sets the maxIdleContexts per bucket.
+// MaxIdleContextsPerBucket limits each bucket to at most max idle contexts for
+// reuse. Call it during initialization before the first Splice call, as it only
+// applies to buckets created afterward.
 func MaxIdleContextsPerBucket(max int) {
 	if max > 0 && max*bucketsLen < maxContexts*2 {
 		maxIdleContexts = max
@@ -114,6 +116,11 @@ func (b *bucket) run() {
 	idleContexts := make([]*context, b.maxIdleContexts)
 	var idles int
 	for {
+		// lastIdle records when the bucket was created or last handed out a context,
+		// so run knows when to stop an unused bucket. It is accessed without b.lock to
+		// keep clock reads outside the lock and hold times brief. These accesses are
+		// unsynchronized, but approximate timing suffices because run checks under
+		// b.lock that no contexts remain in use or queued before stopping.
 		if b.lastIdle.Add(idleTime).Before(time.Now()) {
 			b.lock.Lock()
 			if len(b.pending) == 0 {
